@@ -13,13 +13,13 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-// Kita ambil ukuran lebar layar untuk kalkulasi lebar kartu
-const { width, height } = Dimensions.get("window");
+const { width } = Dimensions.get("window");
 
 export default function StoresScreen() {
   const router = useRouter();
@@ -28,15 +28,20 @@ export default function StoresScreen() {
   const [locations, setLocations] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  
+  const [searchQuery, setSearchQuery] = useState("");
+
   const [mapRegion, setMapRegion] = useState({
     latitude: -6.5593,
     longitude: 107.7656,
     latitudeDelta: 0.5,
     longitudeDelta: 0.5,
   });
+  
   const [isGpsActive, setIsGpsActive] = useState(false);
   const [userLocation, setUserLocation] = useState<any>(null);
   const [selectedCity, setSelectedCity] = useState("semua");
+  const [errorSearch, setErrorSearch] = useState(false);
 
   const fetchStoresData = async (lat?: number, lng?: number, cityId?: string) => {
     try {
@@ -74,7 +79,6 @@ export default function StoresScreen() {
       setIsGpsActive(false);
       setUserLocation(null);
       fetchStoresData(undefined, undefined, selectedCity);
-      Alert.alert("Info", "Pelacakan lokasi dimatikan.");
       return;
     }
 
@@ -87,7 +91,9 @@ export default function StoresScreen() {
     }
 
     try {
-      let location = await Location.getCurrentPositionAsync({});
+      let location = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Highest,
+      });
       const lat = location.coords.latitude;
       const lng = location.coords.longitude;
       
@@ -98,7 +104,44 @@ export default function StoresScreen() {
       await fetchStoresData(lat, lng);
     } catch (error) {
       setLoading(false);
-      Alert.alert("Error", "Gagal mendapatkan lokasi. Pastikan GPS menyala.");
+      Alert.alert("Error", "Gagal mendapatkan lokasi. Pastikan GPS HP Anda menyala.");
+    }
+  };
+
+  const handleSearchLocation = async () => {
+    if (!searchQuery.trim()) return;
+    setLoading(true);
+    setErrorSearch(false);
+    
+    try {
+      // KUNCI PERBAIKAN: Menambahkan Header User-Agent agar tidak diblokir oleh sistem OpenStreetMap di Mobile
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchQuery.trim())}&countrycodes=id`,
+        {
+          headers: {
+            "User-Agent": "PondasiKitaMobile/1.0",
+          },
+        }
+      );
+      const data = await res.json();
+
+      if (data && data.length > 0) {
+        const lat = parseFloat(data[0].lat);
+        const lng = parseFloat(data[0].lon);
+
+        setMapRegion({ latitude: lat, longitude: lng, latitudeDelta: 0.1, longitudeDelta: 0.1 });
+        setIsGpsActive(false); 
+        setUserLocation({ lat, lng });
+
+        await fetchStoresData(lat, lng);
+      } else {
+        setErrorSearch(true);
+      }
+    } catch (error) {
+      console.log("Nominatim Error:", error);
+      setErrorSearch(true);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -182,43 +225,71 @@ export default function StoresScreen() {
 
       <FlatList
         data={stores}
-        // PERUBAHAN: Menambahkan 2 Kolom
         numColumns={2}
         keyExtractor={(item, index) => (item.id ? item.id.toString() : index.toString())}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: 20 }}
-        // PERUBAHAN: Memberikan jarak horizontal di antara kolom
         columnWrapperStyle={styles.rowWrapper}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#2563eb" />}
-        ListHeaderComponent={() => (
+        ListHeaderComponent={
           <View style={styles.listHeaderWrapper}>
             <View style={styles.mapContainer}>
+              
+              <View style={styles.floatingWidget}>
+                <View style={styles.widgetCard}>
+                  
+                  <View style={styles.searchRow}>
+                    <View style={styles.searchInputBox}>
+                      <Ionicons name="search" size={16} color="#9ca3af" />
+                      <TextInput 
+                        style={[styles.searchInput, { outlineStyle: 'none' } as any]}
+                        placeholder="Cari daerah atau kota..."
+                        value={searchQuery}
+                        onChangeText={setSearchQuery}
+                        onSubmitEditing={handleSearchLocation}
+                        returnKeyType="search"
+                      />
+                    </View>
+                    <TouchableOpacity style={styles.searchBtn} onPress={handleSearchLocation}>
+                      <Text style={styles.searchBtnText}>Cari</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* UI PENGGANTI ALERT: Tampil tipis di bawah search bar jika gagal mencari */}
+                  {errorSearch && (
+                    <Text style={{ color: '#ef4444', fontSize: 11, fontWeight: 'bold', marginBottom: 8, marginLeft: 4 }}>
+                      ⚠️ Daerah tidak ditemukan. Coba ketik nama kota yang lebih spesifik.
+                    </Text>
+                  )}
+
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity 
+                      style={[styles.gpsCompactBtn, isGpsActive && styles.gpsCompactBtnActive]} 
+                      onPress={handleGPS}
+                    >
+                      <Ionicons name="navigate-circle" size={16} color={isGpsActive ? "#fff" : "#2563eb"} />
+                      <Text style={[styles.gpsCompactText, isGpsActive && { color: "#fff" }]}>
+                        {isGpsActive ? "GPS Menyala" : "Lokasi Saya"}
+                      </Text>
+                    </TouchableOpacity>
+                    
+                    <View style={styles.statusBox}>
+                      <View style={[styles.statusDot, isGpsActive ? { backgroundColor: '#10b981' } : {}]} />
+                      <Text style={styles.statusTextMini}>
+                        {isGpsActive ? "Akurat (Satelit)" : "Radar Geospasial"}
+                      </Text>
+                    </View>
+                  </View>
+
+                </View>
+              </View>
+
               <StoreMap 
-                styles={styles} 
                 mapRegion={mapRegion} 
                 isGpsActive={isGpsActive} 
                 userLocation={userLocation} 
                 stores={stores} 
               />
-
-              <View style={styles.floatingWidget}>
-                <View style={styles.widgetHeader}>
-                  <View style={styles.widgetStatus}>
-                    <View style={[styles.statusDot, isGpsActive ? { backgroundColor: '#3b82f6' } : {}]} />
-                    <Text style={styles.statusText}>{isGpsActive ? "Satelit Terkunci" : "Radar Geospasial"}</Text>
-                  </View>
-                  <Text style={styles.widgetTitle}>Peta Jaringan</Text>
-                </View>
-
-                <View style={styles.widgetBody}>
-                  <TouchableOpacity style={[styles.gpsBtn, isGpsActive ? styles.gpsBtnActive : null]} onPress={handleGPS}>
-                    <Ionicons name="location" size={16} color={isGpsActive ? "#fff" : "#2563eb"} />
-                    <Text style={[styles.gpsBtnText, isGpsActive ? { color: "#fff" } : {}]}>
-                      {isGpsActive ? "Matikan Lokasi GPS" : "Gunakan Lokasi Saya"}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
             </View>
 
             <View style={styles.listHeaderTitleBox}>
@@ -231,7 +302,7 @@ export default function StoresScreen() {
               </View>
             </View>
           </View>
-        )}
+        }
         renderItem={renderStoreCard}
         ListEmptyComponent={
           !loading ? (
@@ -258,45 +329,50 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 18, fontWeight: "bold", color: "#1f2937" },
 
   listHeaderWrapper: { marginBottom: 15 },
-  mapContainer: { height: height * 0.45, position: "relative", backgroundColor: "#e5e7eb" },
-  map: { ...StyleSheet.absoluteFillObject },
   
-  floatingWidget: { position: "absolute", top: 15, left: 15, right: 15, zIndex: 10 },
-  widgetHeader: { backgroundColor: "rgba(9, 9, 11, 0.9)", borderRadius: 16, padding: 15, marginBottom: 10 },
-  widgetStatus: { flexDirection: "row", alignItems: "center", backgroundColor: "rgba(59, 130, 246, 0.2)", alignSelf: "flex-start", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 20, marginBottom: 5 },
-  statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#60a5fa", marginRight: 5 },
-  statusText: { color: "#60a5fa", fontSize: 10, fontWeight: "bold", textTransform: "uppercase" },
-  widgetTitle: { color: "#fff", fontSize: 22, fontWeight: "900" },
-  widgetBody: { backgroundColor: "rgba(255, 255, 255, 0.95)", borderRadius: 16, padding: 12 },
-  gpsBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", backgroundColor: "#eff6ff", borderWidth: 1, borderColor: "#bfdbfe", paddingVertical: 12, borderRadius: 12 },
-  gpsBtnActive: { backgroundColor: "#ef4444", borderColor: "#ef4444" },
-  gpsBtnText: { marginLeft: 8, fontSize: 14, fontWeight: "bold", color: "#2563eb" },
+  mapContainer: { 
+    position: "relative", 
+    paddingHorizontal: 15, 
+    paddingTop: 15, 
+  },
+  
+  floatingWidget: { 
+    zIndex: 10, 
+    marginBottom: -25, 
+  },
+  widgetCard: { 
+    backgroundColor: "rgba(255, 255, 255, 0.95)", 
+    borderRadius: 14, 
+    padding: 12, 
+    elevation: 4, 
+    shadowColor: "#000", 
+    shadowOpacity: 0.1, 
+    shadowRadius: 5,
+    borderWidth: 1,
+    borderColor: '#e5e7eb'
+  },
+  searchRow: { flexDirection: "row", marginBottom: 10 },
+  searchInputBox: { flex: 1, flexDirection: "row", alignItems: "center", backgroundColor: "#f3f4f6", borderRadius: 8, paddingHorizontal: 10, height: 40, borderWidth: 1, borderColor: "#e5e7eb" },
+  searchInput: { flex: 1, marginLeft: 8, fontSize: 13, color: "#1f2937" },
+  searchBtn: { backgroundColor: "#1f2937", justifyContent: "center", alignItems: "center", paddingHorizontal: 15, borderRadius: 8, marginLeft: 8 },
+  searchBtnText: { color: "#fff", fontSize: 12, fontWeight: "bold" },
+  
+  actionRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  gpsCompactBtn: { flexDirection: "row", alignItems: "center", backgroundColor: "#eff6ff", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: "#bfdbfe" },
+  gpsCompactBtnActive: { backgroundColor: "#ef4444", borderColor: "#ef4444" },
+  gpsCompactText: { marginLeft: 6, fontSize: 12, fontWeight: "bold", color: "#2563eb" },
+  statusBox: { flexDirection: "row", alignItems: "center" },
+  statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#60a5fa", marginRight: 6 },
+  statusTextMini: { fontSize: 10, fontWeight: "bold", color: "#6b7280", textTransform: "uppercase" },
 
-  userMarkerPulse: { width: 30, height: 30, borderRadius: 15, backgroundColor: "rgba(59, 130, 246, 0.3)", justifyContent: "center", alignItems: "center" },
-  userMarkerCore: { width: 14, height: 14, borderRadius: 7, backgroundColor: "#2563eb", borderWidth: 2, borderColor: "#fff" },
-  storePin: { width: 28, height: 28, borderRadius: 14, backgroundColor: "#fff", borderWidth: 3, borderColor: "#111827", justifyContent: "center", alignItems: "center", shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 4, elevation: 5 },
-  calloutBox: { width: 150, backgroundColor: "#fff", borderRadius: 8, padding: 10, alignItems: "center" },
-  calloutTitle: { fontSize: 12, fontWeight: "bold", color: "#1f2937", textAlign: "center" },
-  calloutSubtitle: { fontSize: 10, color: "#6b7280", marginTop: 2 },
-
-  listHeaderTitleBox: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", paddingHorizontal: 15, marginTop: 25 },
+  listHeaderTitleBox: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", paddingHorizontal: 15, marginTop: 35 },
   listSubtitle: { fontSize: 10, fontWeight: "900", color: "#2563eb", letterSpacing: 1.5, marginBottom: 2 },
   listTitle: { fontSize: 24, fontWeight: "900", color: "#1f2937" },
   countBadge: { backgroundColor: "#fff", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: "#e5e7eb" },
   countBadgeText: { fontSize: 12, fontWeight: "bold", color: "#4b5563" },
 
-  // GAYA BARU UNTUK GRID 2 KOLOM
   rowWrapper: { paddingHorizontal: 15, justifyContent: "space-between" },
-  cardContainer: { 
-    width: (width - 45) / 2, // (Lebar layar - 15 kiri - 15 kanan - 15 celah tengah) / 2
-    backgroundColor: "#fff", 
-    marginBottom: 15, 
-    borderRadius: 16, 
-    overflow: "hidden", 
-    borderWidth: 1, 
-    borderColor: "#e5e7eb", 
-    elevation: 2 
-  },
+  cardContainer: { width: (width - 45) / 2, backgroundColor: "#fff", marginBottom: 15, borderRadius: 16, overflow: "hidden", borderWidth: 1, borderColor: "#e5e7eb", elevation: 2 },
   cardBanner: { height: 80, position: "relative" },
   bannerImage: { width: "100%", height: "100%", resizeMode: "cover" },
   bannerOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.2)" },

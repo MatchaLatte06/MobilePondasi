@@ -1,6 +1,6 @@
 import api from "@/src/services/api";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useRouter, useLocalSearchParams } from "expo-router"; // <-- TAMBAHAN DI SINI
 import React, { useEffect, useState, useMemo } from "react";
 import {
   ActivityIndicator,
@@ -10,7 +10,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -21,6 +20,10 @@ const { width } = Dimensions.get("window");
 export default function ProductsScreen() {
   const router = useRouter();
   
+  // 1. TANGKAP DATA DARI HALAMAN HOME
+  const params = useLocalSearchParams();
+  const initialCategory = params.category_name ? String(params.category_name) : "Semua";
+
   // State Data Server
   const [products, setProducts] = useState<any[]>([]);
   const [categoriesData, setCategoriesData] = useState<any[]>([{ name: "Semua", sub: [] }]);
@@ -29,25 +32,32 @@ export default function ProductsScreen() {
   // State Filter & Sortir
   const [activeSort, setActiveSort] = useState("Terkait");
   const [priceOrder, setPriceOrder] = useState<"asc" | "desc">("asc");
-  const [activeCategory, setActiveCategory] = useState("Semua");
+  
+  // 2. SET KATEGORI AKTIF SESUAI LEMPARAN DARI HOME
+  const [activeCategory, setActiveCategory] = useState(initialCategory);
   const [activeSubCategory, setActiveSubCategory] = useState("Semua");
 
   const sortOptions = ["Terkait", "Terbaru", "Terlaris", "Harga"];
 
+  // 3. JIKA PARAMETER BERUBAH (USER KLIK KATEGORI LAIN DARI HOME), UPDATE STATE
+  useEffect(() => {
+    if (params.category_name) {
+      setActiveCategory(String(params.category_name));
+      setActiveSubCategory("Semua"); // Reset sub kategori
+    }
+  }, [params.category_name]);
+
   const fetchProductsAndCategories = async () => {
     try {
-      // Menembak langsung ke API khusus katalog produk
       const res = await api.get("/products"); 
       
       if (res.data && res.data.status === "success") {
         const serverData = res.data.data;
 
-        // 1. Simpan Produk
         if (serverData.products) {
           setProducts(serverData.products);
         }
 
-        // 2. Olah Kategori & Sub-Kategori dari Laravel
         if (serverData.categories) {
           const apiCategories = serverData.categories.map((c: any) => {
             const subs = c.subKategori || c.sub_kategori || [];
@@ -74,28 +84,23 @@ export default function ProductsScreen() {
     fetchProductsAndCategories();
   }, []);
 
-  // DATA DUMMY (Akan digantikan oleh data asli dari API)
   const rawData = products.length > 0 ? products : [
     { id: 1, nama_barang: "Semen Tiga Roda 40kg", harga: 55000, gambar_utama: "https://picsum.photos/id/21/200/200", nama_toko: "TK Makmur Subang", kategori: "Bahan Bangunan", sub_kategori: "Semen", stok_terjual: 150 },
     { id: 2, nama_barang: "Baja Ringan C75", harga: 79000, gambar_utama: "https://picsum.photos/id/22/200/200", nama_toko: "QISAStoree666", kategori: "Bahan Bangunan", sub_kategori: "Besi Baja", stok_terjual: 320 },
     { id: 3, nama_barang: "Besi Beton Polos 8mm", harga: 45000, gambar_utama: "https://picsum.photos/id/23/200/200", nama_toko: "Toko Baja Jaya", kategori: "Bahan Bangunan", sub_kategori: "Besi Baja", stok_terjual: 85 },
   ];
 
-  // ENGINE FILTER & SORTIR LOKAL REAL-TIME (Tanpa Loading)
   const filteredAndSortedProducts = useMemo(() => {
     let result = [...rawData];
 
-    // Filter Kategori
     if (activeCategory !== "Semua") {
       result = result.filter(p => p.kategori === activeCategory);
     }
 
-    // Filter Sub-Kategori
     if (activeCategory !== "Semua" && activeSubCategory !== "Semua") {
       result = result.filter(p => p.sub_kategori === activeSubCategory);
     }
 
-    // Sortir (Berdasarkan jumlah stok_terjual, ID, atau Harga)
     if (activeSort === "Terbaru") {
       result.sort((a, b) => b.id - a.id); 
     } else if (activeSort === "Terlaris") {
@@ -132,7 +137,6 @@ export default function ProductsScreen() {
   const activeSubCategoryList = categoriesData.find(c => c.name === activeCategory)?.sub || [];
 
   const renderProductCard = ({ item }: { item: any }) => {
-    // Pengaman: Pastikan gambar menggunakan URL valid, jika tidak pakai fallback Unsplash
     const imageUrl = item.gambar_utama && item.gambar_utama.startsWith("http") 
       ? item.gambar_utama 
       : "https://picsum.photos/200";
@@ -174,14 +178,16 @@ export default function ProductsScreen() {
           <Ionicons name="arrow-back" size={24} color="#1e293b" />
         </TouchableOpacity>
         
-        <View style={styles.searchContainer}>
+        <TouchableOpacity 
+          style={styles.searchContainer}
+          activeOpacity={0.9}
+          onPress={() => router.push("/search")}
+        >
           <Ionicons name="search" size={18} color="#94a3b8" style={styles.searchIcon} />
-          <TextInput
-            style={[styles.searchInput, { outlineStyle: "none" } as any]}
-            placeholder="Cari semen, baja, cat..."
-            placeholderTextColor="#94a3b8"
-          />
-        </View>
+          <Text style={{ flex: 1, fontSize: 13, color: "#94a3b8" }}>
+            Cari semen, baja, cat...
+          </Text>
+        </TouchableOpacity>
         
         <TouchableOpacity style={styles.headerIcon} onPress={() => router.push("/cart")}>
           <Ionicons name="cart-outline" size={26} color="#1e293b" />
@@ -275,7 +281,6 @@ const styles = StyleSheet.create({
   backButton: { marginRight: 10 },
   searchContainer: { flex: 1, flexDirection: "row", backgroundColor: "#f1f5f9", borderRadius: 8, alignItems: "center", paddingHorizontal: 10, height: 40, marginRight: 12 },
   searchIcon: { marginRight: 8 },
-  searchInput: { flex: 1, fontSize: 13, color: "#1e293b", height: "100%" },
   headerIcon: { position: "relative", marginRight: 5 },
 
   filterSection: { backgroundColor: "#ffffff", paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: "#f1f5f9" },

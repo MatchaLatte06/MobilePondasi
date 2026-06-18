@@ -2,7 +2,7 @@ import api from "@/src/services/api";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -15,6 +15,8 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+// Import Library Google Sign-In
+import { GoogleSignin, statusCodes } from "@react-native-google-signin/google-signin";
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -23,13 +25,26 @@ export default function LoginScreen() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  
+  // State khusus loading Google
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 
   // State Pesan Balasan (Inline Text)
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
 
+  // ==========================================
+  // KONFIGURASI GOOGLE SIGN-IN
+  // ==========================================
+  useEffect(() => {
+    GoogleSignin.configure({
+      // GANTI STRING DI BAWAH INI DENGAN WEB CLIENT ID DARI GOOGLE CLOUD CONSOLE
+      webClientId: "777073298367-82lb0s51ltjh1gmtvjhqh01cuukm1sgm.apps.googleusercontent.com", 
+      offlineAccess: true, 
+    });
+  }, []);
+
   const handleLogin = async () => {
-    // Reset pesan setiap kali tombol ditekan
     setErrorMessage("");
     setSuccessMessage("");
 
@@ -48,25 +63,17 @@ export default function LoginScreen() {
       const response = await api.post("/login", payload);
 
       if (response.data && response.data.token) {
-        // Simpan token ke HP
         await AsyncStorage.setItem("userToken", response.data.token);
-        
-        // Tampilkan pesan sukses warna hijau
         setSuccessMessage("Login Berhasil! 🚀 Mengalihkan...");
-        
-        // Jeda 1.5 detik untuk animasi sukses sebelum pindah tab
         setTimeout(() => {
           router.replace("/(tabs)");
         }, 1500);
-
       } else {
         setErrorMessage("Gagal Login: Format server tidak memiliki token.");
         setLoading(false);
       }
     } catch (error: any) {
       let errorMsg = "Gagal terhubung ke server.";
-      
-      // Ambil pesan error spesifik dari backend Laravel
       if (error.response?.data?.errors) {
         const firstErrorKey = Object.keys(error.response.data.errors)[0];
         errorMsg = error.response.data.errors[firstErrorKey][0];
@@ -75,11 +82,60 @@ export default function LoginScreen() {
       } else if (error.response?.data?.error) {
         errorMsg = error.response.data.error;
       }
-
-      // Tampilkan pesan error warna merah
       setErrorMessage(errorMsg);
-      setLoading(false); // Matikan loading hanya jika gagal
+      setLoading(false); 
     } 
+  };
+
+  // ==========================================
+  // FUNGSI HANDLE LOGIN GOOGLE
+  // ==========================================
+  const handleGoogleLogin = async () => {
+    setErrorMessage("");
+    setSuccessMessage("");
+    setIsGoogleLoading(true);
+    
+    try {
+      // 1. Cek layanan Google Play di HP
+      await GoogleSignin.hasPlayServices();
+      
+      // 2. Munculkan pop-up akun Google
+      await GoogleSignin.signIn();
+      
+      // 3. Ambil Access Token
+      const tokens = await GoogleSignin.getTokens();
+
+      // 4. Kirim token ke Backend Laravel
+      const response = await api.post("/google-login", {
+        token: tokens.accessToken,
+      });
+
+      if (response.data && response.data.token) {
+        // Simpan token ke penyimpanan HP
+        await AsyncStorage.setItem("userToken", response.data.token);
+        setSuccessMessage("Autentikasi Google Berhasil! 🚀 Mengalihkan...");
+        
+        setTimeout(() => {
+          router.replace("/(tabs)");
+        }, 1500);
+      } else {
+        setErrorMessage("Gagal Login Google: Server tidak memberikan token akses.");
+      }
+
+    } catch (error: any) {
+      if (error.code === statusCodes.SIGN_IN_CANCELLED) {
+        setErrorMessage("Login Google dibatalkan.");
+      } else if (error.code === statusCodes.IN_PROGRESS) {
+        setErrorMessage("Proses login Google sedang berjalan...");
+      } else if (error.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+        setErrorMessage("Google Play Services tidak tersedia di perangkat ini.");
+      } else {
+        setErrorMessage(error.response?.data?.message || "Terjadi kesalahan saat masuk dengan Google.");
+        console.log("Error Google Login:", error);
+      }
+    } finally {
+      setIsGoogleLoading(false);
+    }
   };
 
   return (
@@ -109,7 +165,7 @@ export default function LoginScreen() {
                 autoCapitalize="none"
                 value={email}
                 onChangeText={setEmail}
-                editable={!successMessage ? true : false} // Kunci saat sukses
+                editable={!successMessage && !isGoogleLoading ? true : false} 
               />
             </View>
 
@@ -123,7 +179,7 @@ export default function LoginScreen() {
                 secureTextEntry={!showPassword}
                 value={password}
                 onChangeText={setPassword}
-                editable={!successMessage ? true : false} // Kunci saat sukses
+                editable={!successMessage && !isGoogleLoading ? true : false} 
               />
               <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={{ padding: 5 }}>
                 <Ionicons name={showPassword ? "eye-outline" : "eye-off-outline"} size={20} color="#666" />
@@ -152,13 +208,13 @@ export default function LoginScreen() {
             <TouchableOpacity 
               style={[styles.loginBtn, successMessage ? { backgroundColor: "#10b981" } : null]} 
               onPress={handleLogin}
-              disabled={loading || !!successMessage}
+              disabled={loading || isGoogleLoading || !!successMessage}
             >
               {loading ? (
                 <ActivityIndicator color="#fff" />
               ) : (
                 <Text style={styles.loginBtnText}>
-                  {successMessage ? "Berhasil Masuk" : "Masuk"}
+                  {successMessage && !isGoogleLoading ? "Berhasil Masuk" : "Masuk"}
                 </Text>
               )}
             </TouchableOpacity>
@@ -169,9 +225,20 @@ export default function LoginScreen() {
               <View style={styles.separatorLine} />
             </View>
 
-            <TouchableOpacity style={styles.googleBtn} onPress={() => alert("Google Auth segera disiapkan!")}>
-              <Ionicons name="logo-google" size={20} color="#db4437" />
-              <Text style={styles.googleBtnText}>Masuk dengan Google</Text>
+            {/* TOMBOL LOGIN GOOGLE */}
+            <TouchableOpacity 
+              style={styles.googleBtn} 
+              onPress={handleGoogleLogin}
+              disabled={loading || isGoogleLoading || !!successMessage}
+            >
+              {isGoogleLoading ? (
+                <ActivityIndicator color="#db4437" />
+              ) : (
+                <>
+                  <Ionicons name="logo-google" size={20} color="#db4437" />
+                  <Text style={styles.googleBtnText}>Masuk dengan Google</Text>
+                </>
+              )}
             </TouchableOpacity>
           </View>
 
@@ -205,7 +272,6 @@ const styles = StyleSheet.create({
   forgotBtn: { alignSelf: "flex-end", marginBottom: 15 },
   forgotText: { fontSize: 13, color: "#2563eb", fontWeight: "600" },
   
-  // Styling Box Notifikasi (Seragam dengan halaman Register)
   errorBox: { flexDirection: "row", alignItems: "center", backgroundColor: "#fef2f2", padding: 12, borderRadius: 8, marginBottom: 15, borderWidth: 1, borderColor: "#fecaca" },
   errorText: { color: "#ef4444", fontSize: 13, marginLeft: 8, flex: 1, fontWeight: "500" },
   successBox: { flexDirection: "row", alignItems: "center", backgroundColor: "#ecfdf5", padding: 12, borderRadius: 8, marginBottom: 15, borderWidth: 1, borderColor: "#a7f3d0" },

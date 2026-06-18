@@ -1,7 +1,7 @@
 import api from "@/src/services/api";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -27,19 +27,36 @@ export default function ProductDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [cartCount, setCartCount] = useState(0);
 
-  // 1. INISIALISASI HALAMAN & KERANJANG
+  // STATE UNTUK FITUR FOLLOW
+  const [isFollowing, setIsFollowing] = useState(false);
+  const [followLoading, setFollowLoading] = useState(false);
+
+  // 1. INISIALISASI HALAMAN & KERANJANG (DENGAN REAL-TIME POLLING)
   useEffect(() => {
     const productId = Array.isArray(id) ? id[0] : id;
 
     if (productId) {
+      // Ambil data pertama kali
       fetchProductDetail(productId);
+
+      // REAL-TIME RATING: Polling data secara background (silent) setiap 5 detik
+      const pollingInterval = setInterval(() => {
+        fetchProductDetail(productId, true); // true = mode silent, tanpa loading screen
+      }, 5000);
+
+      // Bersihkan interval ketika user keluar dari halaman ini
+      return () => clearInterval(pollingInterval);
     } else {
       const timer = setTimeout(() => setLoading(false), 1000);
       return () => clearTimeout(timer);
     }
-    
-    loadCartCount();
   }, [id]);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      loadCartCount();
+    }, [])
+  );
 
   // 2. FUNGSI LOAD ANGKA KERANJANG
   const loadCartCount = async () => {
@@ -53,20 +70,53 @@ export default function ProductDetailScreen() {
     } catch (error) {}
   };
 
-  // 3. FUNGSI FETCH DATA PRODUK
-  const fetchProductDetail = async (productId: string) => {
+  // 3. FUNGSI FETCH DATA PRODUK (Dimodifikasi untuk mendukung Silent Fetch)
+  const fetchProductDetail = async (productId: string, isSilent = false) => {
+    if (!isSilent) setLoading(true);
+    
     try {
       const res = await api.get(`/products/${productId}`);
       if (res.data && res.data.status === "success") {
         setProduct(res.data.data);
+        setIsFollowing(res.data.data.toko?.is_following || false);
       }
     } catch (error: any) {
+      if (!isSilent) console.log("Gagal memuat detail:", error);
     } finally {
-      setLoading(false);
+      if (!isSilent) setLoading(false);
     }
   };
 
-  // 4. FUNGSI TAMBAH BARANG KE KERANJANG
+  // 4. FUNGSI TOGGLE FOLLOW TOKO
+  const handleToggleFollow = async () => {
+    if (!product?.toko?.id) return;
+    
+    setFollowLoading(true);
+    try {
+      const res = await api.post("/toko/follow", { toko_id: product.toko.id });
+      
+      if (res.data && res.data.status === "success") {
+        setIsFollowing(res.data.action === "followed");
+      }
+    } catch (error: any) {
+      if (error.response?.status === 401) {
+        Alert.alert(
+          "Akses Ditolak", 
+          "Silakan login terlebih dahulu untuk mengikuti toko ini.",
+          [
+            { text: "Batal", style: "cancel" },
+            { text: "Login", onPress: () => router.push("/(auth)/login") }
+          ]
+        );
+      } else {
+        Alert.alert("Gagal", "Terjadi kesalahan saat memproses permintaan.");
+      }
+    } finally {
+      setFollowLoading(false);
+    }
+  };
+
+  // 5. FUNGSI TAMBAH BARANG KE KERANJANG
   const handleAddToCart = async () => {
     if (!product) return;
     try {
@@ -104,25 +154,19 @@ export default function ProductDetailScreen() {
     }
   };
 
-  // 5. FUNGSI BELI LANGSUNG (PACKING KE CHECKOUT)
-  const handleBeliLangsung = async () => {
+  // 6. FUNGSI BELI LANGSUNG
+  const handleBeliLangsung = () => {
     if (!product) return;
 
     try {
-      // 1. Format barangnya agar sesuai dengan yang diminta halaman Checkout
-      const pesananBeliLangsung = [{
-        id: product.id,
-        nama_barang: product.nama_barang,
-        harga: product.harga,
-        qty: 1, // Karena beli langsung, default qty 1
-        nama_toko: product.toko?.nama || "Mitra Toko"
-      }];
-
-      // 2. Masukkan ke dalam Koper (AsyncStorage)
-      await AsyncStorage.setItem("checkout_items", JSON.stringify(pesananBeliLangsung));
-      
-      // 3. Pindah ke Checkout
-      router.push("/checkout");
+      router.push({
+        pathname: "/checkout",
+        params: {
+          direct_purchase: "1",      
+          product_id: product.id,    
+          jumlah: "1",               
+        }
+      });
     } catch (error) {
       console.log("Gagal packing barang beli langsung:", error);
     }
@@ -180,6 +224,7 @@ export default function ProductDetailScreen() {
           <Text style={styles.titleText}>{product.nama_barang}</Text>
           <View style={styles.ratingRow}>
             <Ionicons name="star" size={14} color="#f59e0b" />
+            {/* RATING DAN ULASAN SEKARANG TERUPDATE REAL-TIME */}
             <Text style={styles.ratingText}>{product.rating} <Text style={styles.reviewText}>({product.ulasan} ulasan)</Text></Text>
             <View style={styles.dotSeparator} />
             <Text style={styles.soldText}>{product.terjual} Terjual</Text>
@@ -188,26 +233,61 @@ export default function ProductDetailScreen() {
 
         <View style={styles.divider} />
 
-        <TouchableOpacity style={styles.storeContainer} onPress={() => router.push(`/store-detail?slug=${product.toko?.slug}`)}>
-          <View style={styles.storeAvatar}>
-            <Text style={styles.storeAvatarText}>{product.toko?.avatar || "TK"}</Text>
-          </View>
-          <View style={styles.storeInfo}>
-            <View style={{ flexDirection: "row", alignItems: "center" }}>
-              <View style={[styles.storeBadge, { backgroundColor: product.toko?.badge === 'OFFICIAL' ? '#a855f7' : '#2563eb' }]}>
-                <Text style={styles.storeBadgeText}>{product.toko?.badge || "VERIFIED"}</Text>
+        {/* KARTU TOKO DENGAN FITUR FOLLOW */}
+        <View style={styles.storeContainer}>
+          <TouchableOpacity 
+            style={styles.storeProfileArea} 
+            onPress={() => router.push(`/store-detail?slug=${product.toko?.slug}`)}
+          >
+            <View style={styles.storeAvatar}>
+              <Text style={styles.storeAvatarText}>{product.toko?.avatar || "TK"}</Text>
+            </View>
+            <View style={styles.storeInfo}>
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <View style={[styles.storeBadge, { backgroundColor: product.toko?.badge === 'OFFICIAL' ? '#a855f7' : '#2563eb' }]}>
+                  <Text style={styles.storeBadgeText}>{product.toko?.badge || "VERIFIED"}</Text>
+                </View>
+                <Text style={styles.storeName}>{product.toko?.nama}</Text>
               </View>
-              <Text style={styles.storeName}>{product.toko?.nama}</Text>
+              <View style={styles.storeLocationRow}>
+                <Ionicons name="location-outline" size={12} color="#666" />
+                <Text style={styles.storeLocationText}>{product.toko?.lokasi || "Nasional"}</Text>
+              </View>
             </View>
-            <View style={styles.storeLocationRow}>
-              <Ionicons name="location-outline" size={12} color="#666" />
-              <Text style={styles.storeLocationText}>{product.toko?.lokasi || "Nasional"}</Text>
-            </View>
-          </View>
-          <TouchableOpacity style={styles.btnVisitStore} onPress={() => router.push(`/store-detail?slug=${product.toko?.slug}`)}>
-            <Text style={styles.btnVisitStoreText}>Kunjungi</Text>
           </TouchableOpacity>
-        </TouchableOpacity>
+
+          {/* ACTION BUTTONS (IKUTI & KUNJUNGI) */}
+          <View style={styles.storeActionRow}>
+            <TouchableOpacity 
+              style={[styles.btnFollow, isFollowing && styles.btnFollowing]} 
+              onPress={handleToggleFollow}
+              disabled={followLoading}
+            >
+              {followLoading ? (
+                <ActivityIndicator size="small" color={isFollowing ? "#64748b" : "#fff"} />
+              ) : (
+                <>
+                  <Ionicons 
+                    name={isFollowing ? "checkmark" : "add"} 
+                    size={12} 
+                    color={isFollowing ? "#64748b" : "#fff"} 
+                    style={{ marginRight: 4 }} 
+                  />
+                  <Text style={[styles.btnFollowText, isFollowing && styles.btnFollowingText]}>
+                    {isFollowing ? "Mengikuti" : "Ikuti"}
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity 
+              style={styles.btnVisitStore} 
+              onPress={() => router.push(`/store-detail?slug=${product.toko?.slug}`)}
+            >
+              <Text style={styles.btnVisitStoreText}>Kunjungi</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
 
         <View style={styles.divider} />
 
@@ -273,7 +353,9 @@ const styles = StyleSheet.create({
   dotSeparator: { width: 4, height: 4, borderRadius: 2, backgroundColor: "#cbd5e1", marginHorizontal: 8 },
   soldText: { fontSize: 13, color: "#6b7280" },
   divider: { height: 8, backgroundColor: "#f3f4f6" },
-  storeContainer: { flexDirection: "row", alignItems: "center", padding: 15, backgroundColor: "#fff" },
+  
+  storeContainer: { flexDirection: "column", padding: 15, backgroundColor: "#fff" },
+  storeProfileArea: { flexDirection: "row", alignItems: "center", marginBottom: 12 },
   storeAvatar: { width: 46, height: 46, borderRadius: 23, backgroundColor: "#1e293b", justifyContent: "center", alignItems: "center" },
   storeAvatarText: { color: "#fff", fontSize: 16, fontWeight: "bold" },
   storeInfo: { flex: 1, marginLeft: 12 },
@@ -282,8 +364,16 @@ const styles = StyleSheet.create({
   storeName: { fontSize: 14, fontWeight: "bold", color: "#1f2937" },
   storeLocationRow: { flexDirection: "row", alignItems: "center", marginTop: 4 },
   storeLocationText: { fontSize: 12, color: "#6b7280", marginLeft: 4 },
-  btnVisitStore: { borderWidth: 1, borderColor: "#2563eb", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 15 },
+  
+  storeActionRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  btnFollow: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", backgroundColor: "#2563eb", paddingVertical: 8, borderRadius: 6, borderWidth: 1, borderColor: "#2563eb" },
+  btnFollowing: { backgroundColor: "#f8fafc", borderColor: "#cbd5e1" },
+  btnFollowText: { color: "#fff", fontSize: 12, fontWeight: "bold" },
+  btnFollowingText: { color: "#64748b" },
+  
+  btnVisitStore: { flex: 1, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#2563eb", paddingVertical: 8, borderRadius: 6 },
   btnVisitStoreText: { color: "#2563eb", fontSize: 12, fontWeight: "bold" },
+  
   descContainer: { padding: 15, backgroundColor: "#fff" },
   sectionTitle: { fontSize: 15, fontWeight: "bold", color: "#1f2937", marginBottom: 10 },
   detailRow: { flexDirection: "row", marginBottom: 8 },
@@ -291,6 +381,7 @@ const styles = StyleSheet.create({
   detailValue: { flex: 1, fontSize: 13, color: "#374151" },
   detailValueBlue: { flex: 1, fontSize: 13, color: "#2563eb", fontWeight: "500" },
   descText: { fontSize: 13, color: "#4b5563", lineHeight: 22 },
+  
   bottomBar: { position: "absolute", bottom: 0, left: 0, right: 0, backgroundColor: "#fff", flexDirection: "row", alignItems: "center", paddingHorizontal: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: "#e5e7eb" },
   actionIconBtn: { alignItems: "center", justifyContent: "center", paddingHorizontal: 12 },
   actionIconText: { fontSize: 10, color: "#666", marginTop: 2 },

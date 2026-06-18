@@ -16,7 +16,7 @@ api.interceptors.request.use(
     try {
       // Ambil token dari memori HP/Browser
       const token = await AsyncStorage.getItem("userToken");
-      
+      console.log("Token yang terbaca di API:", token); // Tambahkan ini
       if (token) {
         // Jika token ada, tempelkan sebagai KTP (Authorization Bearer)
         config.headers.Authorization = `Bearer ${token}`;

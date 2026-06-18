@@ -6,20 +6,16 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Dimensions,
   FlatList,
   Image,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-
-const { width } = Dimensions.get("window");
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -33,6 +29,9 @@ export default function HomeScreen() {
   const [timeLeft, setTimeLeft] = useState({ hours: "00", minutes: "00", seconds: "00" });
   const [activeBanner, setActiveBanner] = useState(0);
   const bannerRef = useRef<FlatList>(null);
+  
+  // Kunci lebar slider gambar di kanan
+  const SLIDER_WIDTH = 130;
 
   const checkAuthStatus = async () => {
     const token = await AsyncStorage.getItem("userToken");
@@ -125,7 +124,7 @@ export default function HomeScreen() {
 
   const handleScroll = (event: any) => {
     const scrollPosition = event.nativeEvent.contentOffset.x;
-    const currentIndex = Math.round(scrollPosition / width);
+    const currentIndex = Math.round(scrollPosition / SLIDER_WIDTH);
     if (currentIndex !== activeBanner) {
       setActiveBanner(currentIndex);
     }
@@ -139,22 +138,27 @@ export default function HomeScreen() {
       </View>
     );
 
-  // DATA BANNER: Slide 1 Teks Hero, Slide 2 Poster Full
-  const defaultBanners = [
-    { 
-      // Slide 1: Hero Banner (Ada judul dan deskripsi)
-      img: "https://images.unsplash.com/photo-1541888087425-ce81dfc46f6f?q=80&w=1000",
-      badge: "SISTEM V2.0 AKTIF",
-      title: "Pusat Belanja Material Seluruh Indonesia",
-      desc: "Temukan ribuan supplier material terpercaya."
-    },
-    { 
-      // Slide 2: Poster Promo Murni (Tanpa judul/deskripsi, gambar akan tajam)
-      img: "https://images.unsplash.com/photo-1503387762-592deb58ef4e?q=80&w=1000",
+  // =========================================================
+  // LOGIKA PEMBASMI SLIDE LAMA & PENYIAPAN MULTI-SLIDER ADMIN
+  // =========================================================
+  const rawBanners = data?.banners ? (Array.isArray(data.banners) ? data.banners : Object.values(data.banners)) : [];
+  
+  // Filter HANYA ambil data yang punya URL gambar beneran, abaikan format text banner lama
+  const seenUrls = new Set();
+  const cleanBanners = rawBanners.filter((item: any) => {
+    const url = item?.img || item?.image || item?.gambar || item?.url || "";
+    const isValid = typeof url === "string" && url.length > 10 && (url.includes("http") || url.startsWith("/"));
+    
+    if (isValid && !seenUrls.has(url)) {
+      seenUrls.add(url);
+      return true;
     }
-  ];
+    return false;
+  });
 
-  const bannerData = data?.banners && data.banners.length > 0 ? data.banners : defaultBanners;
+  // Jika admin belum upload foto atau data API kosong, pakai foto default Unsplash
+  const defaultBanners = [{ img: "https://images.unsplash.com/photo-1541888087425-ce81dfc46f6f?q=80&w=1000" }];
+  const bannerData = cleanBanners.length > 0 ? cleanBanners : defaultBanners;
 
   const categories = data?.categories || [];
   const flashSaleProducts = data?.flashSaleProducts || data?.flash_sales || [];
@@ -166,16 +170,12 @@ export default function HomeScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
       
-      {/* HEADER PUTIH BERSIH ALA WEB */}
+      {/* HEADER MARKETPLACE */}
       <View style={styles.headerMarketplace}>
-        <View style={styles.searchContainer}>
+        <TouchableOpacity style={styles.searchContainer} activeOpacity={0.9} onPress={() => router.push("/search")}>
           <Ionicons name="search" size={18} color="#94a3b8" style={styles.searchIcon} />
-          <TextInput
-            style={[styles.searchInput, { outlineStyle: "none" } as any]}
-            placeholder="Cari semen, baja ringan, vendor..."
-            placeholderTextColor="#94a3b8"
-          />
-        </View>
+          <Text style={{ flex: 1, fontSize: 13, color: "#94a3b8" }}>Cari semen, baja ringan, vendor...</Text>
+        </TouchableOpacity>
         
         {isLoggedIn ? (
           <View style={styles.headerActionRow}>
@@ -202,72 +202,67 @@ export default function HomeScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#2563eb" />}
       >
         
-        {/* HERO BANNER SECTION (Cerdas membedakan Teks vs Poster) */}
-        <View style={styles.bannerWrapper}>
-          <FlatList
-            ref={bannerRef}
-            data={bannerData}
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            keyExtractor={(_, index) => index.toString()}
-            onScroll={handleScroll}
-            scrollEventThrottle={16}
-            renderItem={({ item }) => {
-              
-              // JIKA ADA JUDUL = Render Hero Banner Gelap
-              if (item.title) {
+        {/* ============================================================ */}
+        {/* HERO BANNER KIRI KANAN (PERMANEN TEXT KIRI, SLIDER ADMIN KANAN) */}
+        {/* ============================================================ */}
+        <View style={styles.heroFrame}>
+          
+          {/* KOLOM KIRI: Teks Permanen */}
+          <View style={styles.heroTextSection}>
+            <View style={styles.webBadge}>
+              <View style={styles.webBadgeDot} />
+              <Text style={styles.webBadgeText}>SISTEM AKTIF</Text>
+            </View>
+            <Text style={styles.heroTitleText}>Pusat Belanja Material Seluruh Indonesia</Text>
+            <Text style={styles.heroDescText}>Temukan ribuan supplier material terpercaya.</Text>
+            
+            {/* Tombol Eksplorasi (Sesuai Desain Lama Kamu) */}
+            <TouchableOpacity style={styles.exploreBtn} onPress={() => router.push("/(tabs)/products")}>
+              <Ionicons name="layers" size={12} color="#fff" />
+              <Text style={styles.exploreBtnText}>Eksplorasi Katalog</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* KOLOM KANAN: Slider Gambar Dinamis Admin */}
+          <View style={styles.heroSliderSection}>
+            <FlatList
+              ref={bannerRef}
+              data={bannerData}
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              keyExtractor={(_, index) => index.toString()}
+              onScroll={handleScroll}
+              scrollEventThrottle={16}
+              snapToInterval={SLIDER_WIDTH}
+              decelerationRate="fast"
+              renderItem={({ item }) => {
+                let imageUrl = item.img || item.image || item.gambar || item.url;
+                if (imageUrl.startsWith("/")) imageUrl = `https://pondasikita.com${imageUrl}`;
+                
                 return (
-                  <View style={styles.bannerItemContainer}>
-                    <View style={styles.bannerDarkBg}>
-                      <Image source={{ uri: item.img || item.image }} style={styles.bannerImageBg} blurRadius={10} />
-                      <View style={styles.bannerOverlayDark} />
-                      
-                      <View style={styles.bannerContentBox}>
-                        <View style={styles.webBadge}>
-                          <View style={styles.webBadgeDot} />
-                          <Text style={styles.webBadgeText}>{item.badge || "SISTEM AKTIF"}</Text>
-                        </View>
-                        
-                        <Text style={styles.bannerTitleText} numberOfLines={3}>
-                          {item.title ? item.title.replace('Harga', '') : "Pusat Belanja Material"}
-                          {item.title && item.title.includes('Harga') ? <Text style={{color: '#3b82f6'}}> Harga</Text> : null}
-                        </Text>
-                        
-                        <Text style={styles.bannerDescText} numberOfLines={2}>
-                          {item.desc || ""}
-                        </Text>
-    
-                        <View style={styles.bannerActionRow}>
-                          <TouchableOpacity style={styles.bannerBtnPrimary}>
-                            <Ionicons name="layers" size={14} color="#fff" style={{marginRight: 6}} />
-                            <Text style={styles.bannerBtnPrimaryText}>Eksplorasi Katalog</Text>
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    </View>
+                  <View style={{ width: SLIDER_WIDTH, height: 125 }}>
+                    <Image source={{ uri: imageUrl }} style={styles.heroSlideImg} />
                   </View>
                 );
-              }
-
-              // JIKA TIDAK ADA JUDUL = Render Poster Bersih & Tajam
-              return (
-                <View style={styles.bannerItemContainer}>
-                  <View style={styles.bannerDarkBg}>
-                    <Image source={{ uri: item.img || item.image }} style={styles.bannerPosterImg} />
-                  </View>
-                </View>
-              );
-            }}
-          />
-          <View style={styles.paginationContainer}>
-            {bannerData.map((_: any, index: number) => (
-              <View key={index} style={[styles.dot, activeBanner === index ? styles.activeDot : styles.inactiveDot]} />
-            ))}
+              }}
+            />
+            
+            {/* Titik Pagination (Hanya muncul jika admin upload lebih dari 1 foto) */}
+            {bannerData.length > 1 && (
+              <View style={styles.paginationContainerOuter}>
+                {bannerData.map((_: any, index: number) => (
+                  <View key={index} style={[styles.dot, activeBanner === index ? styles.activeDot : styles.inactiveDot]} />
+                ))}
+              </View>
+            )}
           </View>
+          
         </View>
 
-        {/* KATEGORI UTAMA DENGAN SHADOW LEMBUT */}
+        {/* ========================================== */}
+        {/* KATEGORI UTAMA */}
+        {/* ========================================== */}
         {categories.length > 0 ? (
           <View style={styles.categorySection}>
             <View style={styles.sectionHeaderCenter}>
@@ -277,7 +272,14 @@ export default function HomeScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 10, paddingBottom: 10 }}>
               <View style={styles.categoryGrid}>
                 {categories.map((cat: any) => (
-                  <TouchableOpacity key={cat.id} style={styles.categoryItem} onPress={() => router.push("/products")}>
+                  <TouchableOpacity 
+                    key={cat.id} 
+                    style={styles.categoryItem} 
+                    onPress={() => router.push({
+                      pathname: "/products",
+                      params: { category_id: cat.id, category_name: cat.nama_kategori }
+                    })}
+                  >
                     <View style={styles.categoryIconCircle}>
                       <FontAwesome5 name={cat.icon_class ? cat.icon_class.replace("fas fa-", "") : "tools"} size={22} color="#2563eb" />
                     </View>
@@ -354,7 +356,7 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {/* MITRA GLOBAL */}
+        {/* GLOBAL STORES */}
         {globalStores.length > 0 ? (
           <View style={styles.storeSection}>
             <View style={styles.sectionHeader}>
@@ -408,7 +410,7 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {/* MITRA LOKAL */}
+        {/* NEARBY STORES */}
         {nearbyStores.length > 0 ? (
           <View style={styles.storeSectionLocal}>
             <View style={styles.sectionHeader}>
@@ -453,7 +455,7 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {/* PRODUK LOKAL */}
+        {/* LOCAL PRODUCTS */}
         {localProducts.length > 0 ? (
           <View style={styles.productSection}>
             <View style={styles.sectionHeader}>
@@ -493,7 +495,7 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {/* PRODUK NASIONAL */}
+        {/* NATIONAL PRODUCTS */}
         {nationalProducts.length > 0 ? (
           <View style={styles.productSection}>
             <View style={styles.sectionHeader}>
@@ -539,11 +541,9 @@ const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: "#fff" },
   mainScroll: { flex: 1, backgroundColor: "#f8fafc" },
   
-  // HEADER CLEAN PUTIH ALA WEB
   headerMarketplace: { backgroundColor: "#ffffff", flexDirection: "row", alignItems: "center", paddingHorizontal: 15, paddingVertical: 10, height: 65, zIndex: 10, borderBottomWidth: 1, borderBottomColor: "#f1f5f9" },
   searchContainer: { flex: 1, flexDirection: "row", backgroundColor: "#f1f5f9", borderRadius: 10, alignItems: "center", paddingHorizontal: 14, height: 42, marginRight: 15 },
   searchIcon: { marginRight: 8 },
-  searchInput: { flex: 1, fontSize: 13, color: "#1e293b", height: "100%" },
   headerActionRow: { flexDirection: "row", alignItems: "center" },
   headerIcon: { marginLeft: 15, position: "relative" },
   badge: { position: "absolute", top: -6, right: -6, backgroundColor: "#ef4444", borderRadius: 10, minWidth: 20, height: 20, justifyContent: "center", alignItems: "center", borderWidth: 2, borderColor: "#ffffff" },
@@ -551,32 +551,93 @@ const styles = StyleSheet.create({
   loginHeaderBtn: { backgroundColor: "#2563eb", paddingHorizontal: 18, paddingVertical: 8, borderRadius: 8 },
   loginHeaderBtnText: { color: "#ffffff", fontSize: 13, fontWeight: "700" },
   
-  // HERO BANNER DARK MODE
-  bannerWrapper: { backgroundColor: "#f8fafc", paddingVertical: 15 },
-  bannerItemContainer: { width: width, paddingHorizontal: 15 },
-  bannerDarkBg: { width: "100%", height: 220, borderRadius: 16, overflow: "hidden", position: "relative", backgroundColor: "#0f172a" },
-  bannerImageBg: { width: "100%", height: "100%", position: "absolute", opacity: 0.3 },
-  bannerOverlayDark: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(15, 23, 42, 0.75)" },
-  bannerPosterImg: { width: "100%", height: "100%", resizeMode: "cover" }, // Style untuk poster murni tanpa blur
-  
-  bannerContentBox: { flex: 1, padding: 20, justifyContent: "center" },
-  webBadge: { flexDirection: "row", alignItems: "center", backgroundColor: "rgba(59, 130, 246, 0.15)", alignSelf: "flex-start", paddingHorizontal: 10, paddingVertical: 5, borderRadius: 20, borderWidth: 1, borderColor: "rgba(59, 130, 246, 0.3)", marginBottom: 12 },
+  /* ======================================================== */
+  /* LAYOUT GABUNGAN: TEKS KIRI PERMANEN, SLIDER KANAN ADMIN  */
+  /* ======================================================== */
+  heroFrame: { 
+    backgroundColor: "#0f172a", 
+    marginHorizontal: 15, 
+    marginTop: 15, 
+    marginBottom: 20, 
+    borderRadius: 16, 
+    flexDirection: "row", 
+    alignItems: "center", 
+    justifyContent: "space-between",
+    paddingVertical: 20,
+    paddingHorizontal: 15,
+    minHeight: 160,
+  },
+  heroTextSection: { 
+    flex: 1, 
+    paddingRight: 10 
+  },
+  webBadge: { 
+    flexDirection: "row", 
+    alignItems: "center", 
+    backgroundColor: "rgba(59, 130, 246, 0.15)", 
+    alignSelf: "flex-start", 
+    paddingHorizontal: 8, 
+    paddingVertical: 4, 
+    borderRadius: 12, 
+    borderWidth: 1, 
+    borderColor: "rgba(59, 130, 246, 0.3)", 
+    marginBottom: 10 
+  },
   webBadgeDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#3b82f6", marginRight: 6 },
-  webBadgeText: { color: "#60a5fa", fontSize: 9, fontWeight: "800", letterSpacing: 0.5 },
-  
-  bannerTitleText: { color: "#ffffff", fontSize: 24, fontWeight: "900", lineHeight: 30, marginBottom: 8, letterSpacing: -0.5 },
-  bannerDescText: { color: "#94a3b8", fontSize: 12, fontWeight: "500", lineHeight: 18, marginBottom: 16, paddingRight: 20 },
-  
-  bannerActionRow: { flexDirection: "row" },
-  bannerBtnPrimary: { backgroundColor: "#2563eb", flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8 },
-  bannerBtnPrimaryText: { color: "#ffffff", fontSize: 12, fontWeight: "700" },
+  webBadgeText: { color: "#60a5fa", fontSize: 8, fontWeight: "900", letterSpacing: 0.5 },
+  heroTitleText: { 
+    color: "#ffffff", 
+    fontSize: 18, 
+    fontWeight: "900", 
+    letterSpacing: -0.5, 
+    marginBottom: 6,
+    lineHeight: 22
+  },
+  heroDescText: { 
+    color: "#94a3b8", 
+    fontSize: 11, 
+    lineHeight: 16,
+    marginBottom: 15
+  },
+  exploreBtn: {
+    backgroundColor: "#2563eb",
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8
+  },
+  exploreBtnText: {
+    color: "#fff",
+    fontSize: 10,
+    fontWeight: "bold",
+    marginLeft: 6
+  },
+  heroSliderSection: {
+    width: 130, // Kunci lebar slider box-nya
+    height: 125,
+    position: "relative",
+    flexShrink: 0, // <<--- INI KUNCI AGAR TIDAK TERGENCET LAGI
+  },
+  heroSlideImg: {
+    width: 130,
+    height: 125,
+    borderRadius: 12,
+    resizeMode: "cover", // Cover agar penuh dan rapi
+    backgroundColor: "#1e293b",
+  },
+  paginationContainerOuter: { 
+    flexDirection: "row", 
+    justifyContent: "center", 
+    position: "absolute", 
+    bottom: -15, // Pindahkan titiknya ke bawah gambar
+    width: "100%" 
+  },
+  dot: { height: 4, borderRadius: 2, marginHorizontal: 2 },
+  activeDot: { width: 12, backgroundColor: "#3b82f6" },
+  inactiveDot: { width: 4, backgroundColor: "rgba(255,255,255,0.3)" },
 
-  paginationContainer: { flexDirection: "row", justifyContent: "center", marginTop: 15 },
-  dot: { height: 6, borderRadius: 3, marginHorizontal: 4 },
-  activeDot: { width: 20, backgroundColor: "#2563eb" },
-  inactiveDot: { width: 6, backgroundColor: "#cbd5e1" },
-
-  // KATEGORI STYLE BARU (CLEAN & FLOATING)
   categorySection: { backgroundColor: "#ffffff", paddingVertical: 25, marginBottom: 15, borderBottomWidth: 1, borderTopWidth: 1, borderColor: "#f1f5f9" },
   sectionHeaderCenter: { alignItems: "center", marginBottom: 20 },
   sectionSubtitleCenter: { fontSize: 10, fontWeight: "800", color: "#3b82f6", letterSpacing: 1.5, marginBottom: 4 },
@@ -587,7 +648,6 @@ const styles = StyleSheet.create({
   categoryIconCircle: { width: 60, height: 60, borderRadius: 30, backgroundColor: "#ffffff", justifyContent: "center", alignItems: "center", marginBottom: 10, elevation: 4, shadowColor: "#000", shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8 },
   categoryName: { fontSize: 11, fontWeight: "700", color: "#334155", textAlign: "center", lineHeight: 14 },
   
-  // SISA STYLE BAWAAN TIDAK DIUBAH
   sectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 15, marginBottom: 12 },
   sectionTitleRow: { flexDirection: "row", alignItems: "center" },
   accentLineBlue: { width: 4, height: 28, backgroundColor: "#2563eb", borderRadius: 2 },
